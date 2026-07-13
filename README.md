@@ -10,6 +10,23 @@ The relevant datasets developed in the paper are on [google drive](https://drive
 
 If you use this package and find it useful, please cite our paper using the following BibTeX:)
 
+## Reproduction runner
+
+The paper-aligned YelpChi/Amazon implementation and validation-first experiment
+runner are available on the reproduction branch.  The environment is pinned in
+`environment.yml`.
+
+```powershell
+conda env create -f environment.yml
+conda activate sec-gfd-repro
+python -m unittest discover -s tests -v
+python -m experiments.run_yelpchi_repro --stage all --device cuda:0 --data-path D:\tmp\sec-gfd-dgl
+```
+
+`clean` selects checkpoints and thresholds on validation.  `repo_compat`
+replays the released repository's test-set selection only after the final
+configuration is frozen, and must be treated as a leakage-prone diagnostic.
+
 ```
 @inproceedings{xu2024revisiting,
   title={Revisiting graph-based fraud detection in sight of heterophily and spectrum},
