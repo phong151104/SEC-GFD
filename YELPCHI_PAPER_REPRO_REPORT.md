@@ -131,7 +131,6 @@ Population std: `0.1384 / 0.3126`.
 
 ## Artifact
 
-- Full results: `D:\SEC-GFD\repro_results\yelpchi_paper`
-- `screening.json`: validation-only ranking.
-- `yelpchi_final.json`: five-seed clean/repo-compatible result.
-- `amazon_final.json`: Amazon regression result.
+- [End-to-end workflow and interpretation](SEC_GFD_REPRODUCTION_WORKFLOW.md)
+- Raw results are generated locally under `repro_results/yelpchi_paper/` and are git-ignored, so they are not included in the GitHub branch.
+- The local result directory contains `screening.json`, `yelpchi_final.json`, `amazon_final.json` and per-seed prediction artifacts after running the experiment runner.

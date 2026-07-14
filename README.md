@@ -16,12 +16,20 @@ The paper-aligned YelpChi/Amazon implementation and validation-first experiment
 runner are available on the reproduction branch.  The environment is pinned in
 `environment.yml`.
 
+Documentation:
+
+- [End-to-end reproduction workflow](SEC_GFD_REPRODUCTION_WORKFLOW.md)
+- [Final YelpChi/Amazon reproduction report](YELPCHI_PAPER_REPRO_REPORT.md)
+
 ```powershell
 conda env create -f environment.yml
 conda activate sec-gfd-repro
 python -m unittest discover -s tests -v
-python -m experiments.run_yelpchi_repro --stage all --device cuda:0 --data-path D:\tmp\sec-gfd-dgl
+python -m experiments.run_yelpchi_repro --stage all --device cuda:0
 ```
+
+By default DGL uses its standard download/cache directory. To use a custom
+cache, pass `--data-path` with a path on the current machine.
 
 `clean` selects checkpoints and thresholds on validation.  `repo_compat`
 replays the released repository's test-set selection only after the final

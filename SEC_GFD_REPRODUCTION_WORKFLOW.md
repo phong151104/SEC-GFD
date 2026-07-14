@@ -15,9 +15,9 @@ Mục tiêu là giúp một người chưa tham gia dự án có thể trả l�
 
 Các tài liệu chi tiết liên quan:
 
-- [Audit code so với bài báo](CODE_VS_PAPER_AUDIT.md)
-- [Baseline Amazon bằng code gốc](AMAZON_BASELINE_REPORT.md)
-- [Baseline YelpChi bằng code gốc](YELPCHI_BASELINE_REPORT.md)
+- [Phần audit code so với bài báo](#audit-summary)
+- [Phần baseline Amazon bằng code gốc](#amazon-baseline)
+- [Phần baseline YelpChi bằng code gốc](#yelpchi-baseline)
 - [Báo cáo kết quả implementation mới](YELPCHI_PAPER_REPRO_REPORT.md)
 
 ## 2. Kết luận ngắn nhất
@@ -77,6 +77,8 @@ Amazon được dùng làm positive control:
 - Nếu Amazon match nhưng YelpChi không match, vấn đề có tính dataset-specific và cần tập trung vào graph/preprocessing/local environment của YelpChi.
 - Amazon sau đó cũng trở thành regression baseline: sửa YelpChi không nên âm thầm phá kết quả vốn đã match.
 
+<a id="amazon-baseline"></a>
+
 ### 4.2 Baseline Amazon bằng code gốc
 
 Runner chỉ thực hiện hai override:
@@ -107,6 +109,8 @@ Cảnh báo của baseline Amazon:
 - Typo `amanzon` khiến logic loại các node Amazon đầu tiên không bao giờ chạy.
 
 Do đó, Amazon match về metric nhưng chưa phải một run sạch hoặc hoàn toàn tương đương paper.
+
+<a id="yelpchi-baseline"></a>
 
 ### 4.3 Baseline YelpChi bằng code gốc
 
@@ -140,6 +144,8 @@ Các kiểm tra đã loại trừ được một số nguyên nhân đơn giản
 - Có một epoch NaN, xác nhận environmental loss cũ không ổn định.
 
 Kết quả này xác nhận nhận định ban đầu của nhóm: cùng code có thể match Amazon nhưng lệch lớn trên YelpChi.
+
+<a id="audit-summary"></a>
 
 ## 5. Giai đoạn 2 — audit code so với bài báo
 
@@ -499,6 +505,7 @@ Các thay đổi nằm trên branch `fix/yelpchi-paper-repro`:
 | `c2f3c38` | Paper-aligned model, data/split protocol và experiment runner |
 | `bc6f101` | Environment lock, README và unit tests |
 | `06ba244` | Báo cáo kết quả YelpChi/Amazon |
+| `0c7cc05` | Tài liệu tổng hợp toàn bộ workflow tái lập và diễn giải kết quả |
 
 Các file chính:
 
@@ -509,14 +516,9 @@ Các file chính:
 - `experiments/run_yelpchi_repro.py`: smoke, ablation, screening, confirmation, Amazon và report stages.
 - `tests/test_reproduction.py`: 8 kiểm tra bắt buộc.
 - `environment.yml`: môi trường tái lập.
-- `repro_results/yelpchi_paper/`: JSON/prediction artifacts cục bộ, được git-ignore.
+- `repro_results/yelpchi_paper/`: JSON/prediction artifacts được sinh cục bộ và được git-ignore; chúng không có sẵn trên GitHub sau khi clone.
 
-Bốn file audit/baseline cũ vẫn được giữ nguyên và chưa commit:
-
-- `AMAZON_BASELINE_REPORT.md`
-- `YELPCHI_BASELINE_REPORT.md`
-- `CODE_VS_PAPER_AUDIT.md`
-- `CODE_VS_PAPER_AUDIT.pdf`
+Các báo cáo audit/baseline thăm dò ban đầu không nằm trong branch đã push. Những số liệu và kết luận cần thiết từ chúng đã được tổng hợp trực tiếp trong tài liệu này để người đọc GitHub không phụ thuộc vào file cục bộ.
 
 ## 13. Cách chạy lại
 
@@ -528,18 +530,24 @@ python -m unittest discover -s tests -v
 
 python -m experiments.run_yelpchi_repro `
   --stage all `
-  --device cuda:0 `
-  --data-path D:\tmp\sec-gfd-dgl
+  --device cuda:0
+```
+
+Nếu muốn dùng một DGL cache riêng trên Windows:
+
+```powershell
+$DGL_DATA_PATH = "C:\path\to\dgl-cache"
+python -m experiments.run_yelpchi_repro --stage all --device cuda:0 --data-path $DGL_DATA_PATH
 ```
 
 Có thể chạy từng stage và resume:
 
 ```powershell
-python -m experiments.run_yelpchi_repro --stage smoke   --device cuda:0 --data-path D:\tmp\sec-gfd-dgl
-python -m experiments.run_yelpchi_repro --stage ablation --device cuda:0 --data-path D:\tmp\sec-gfd-dgl
-python -m experiments.run_yelpchi_repro --stage screen  --device cuda:0 --data-path D:\tmp\sec-gfd-dgl
-python -m experiments.run_yelpchi_repro --stage confirm --device cuda:0 --data-path D:\tmp\sec-gfd-dgl
-python -m experiments.run_yelpchi_repro --stage amazon  --device cuda:0 --data-path D:\tmp\sec-gfd-dgl
+python -m experiments.run_yelpchi_repro --stage smoke   --device cuda:0
+python -m experiments.run_yelpchi_repro --stage ablation --device cuda:0
+python -m experiments.run_yelpchi_repro --stage screen  --device cuda:0
+python -m experiments.run_yelpchi_repro --stage confirm --device cuda:0
+python -m experiments.run_yelpchi_repro --stage amazon  --device cuda:0
 python -m experiments.run_yelpchi_repro --stage report
 ```
 
