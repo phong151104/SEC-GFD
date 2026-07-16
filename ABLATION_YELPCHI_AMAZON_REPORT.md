@@ -20,6 +20,50 @@ Với `C=2`, full model có 3 Beta band-pass filters và 1 pure high-pass filter
 
 ## 2. Protocol
 
+### 2.1 Experimental settings đã dùng
+
+| Configuration | Value đã chạy |
+|---|---|
+| Dataset Split (Train / Val / Test) | 40% / 20% / 40%, stratified |
+| Split seed | 2 |
+| Hidden Dimension | 64 |
+| Maximum Neighbor Order (`C`) | 2 |
+| Optimizer | Adam |
+| Learning Rate | `1 × 10^-2` (`0.01`) |
+| Weight Decay | `0` |
+| Training Epochs | 100, luôn chạy đủ |
+| Batch Size | Full-batch: một full-graph forward/backward mỗi epoch; loss chỉ tính trên train indices |
+| Dropout | Không dùng (`0`) |
+| Learning Rate Scheduler | Không dùng |
+| Early Stopping | Không; chọn checkpoint tốt nhất bằng validation sau khi đã chạy đủ 100 epoch |
+| Classification Loss | Class-weighted Cross-Entropy, weight lớp anomaly = `normal/anomaly` trong train split |
+| Environmental Loss | InfoNCE-like stable log-mean-exp trên cosine similarity |
+| Full objective | `αL_cls + (1-α)L_env`, `α=5/6` |
+| `w/o env` objective | Chỉ `L_cls` |
+| Graph Focal Loss | Không dùng |
+| Soft Dice Loss | Không dùng |
+| High-pass scaling (`epsilon`) | 1.0 |
+| KNN (`k`) / environmental hops | 10 / 2 |
+| Beta normalization | `paper` |
+| Random Seeds | 5 independent runs: `[0,1,2,3,4]` |
+| Edge deletion | Không (`0`) |
+
+### 2.2 Software và phần cứng đã chạy
+
+| Configuration | Value đã chạy |
+|---|---|
+| Python | 3.9.25 |
+| Framework | PyTorch `2.0.1+cu118` + DGL `1.1.2+cu118` |
+| PyTorch Geometric (PyG) | Không dùng |
+| NumPy / scikit-learn | `1.24.4` / `1.3.2` |
+| CUDA | `11.8` |
+| GPU | NVIDIA GeForce RTX 3050 Laptop GPU — 4,096 MiB VRAM |
+| NVIDIA driver | 595.95 |
+| CPU | 12th Gen Intel Core i5-12500H — 12 cores / 16 logical processors |
+| Memory | 15.71 GiB usable (16 GB installed) |
+| Operating System | Windows 11 Home Single Language, build 10.0.26200 |
+| Peak GPU allocated | 1,343.88 MiB lớn nhất trong 40 full runs |
+
 Các giá trị bài báo công bố được giữ nguyên: hidden dimension 64, `C=2`, split stratified 40/20/40 và 100 epoch. Không xóa cạnh. Cùng một split và cùng năm seed `[0,1,2,3,4]` được dùng cho cả bốn biến thể.
 
 Các tham số paper không công bố được khóa trước khi xem test: `epsilon=1`, `k=10`, `alpha=5/6`. Learning rate `0.01` và weight decay `0` theo released code. `beta_scale=paper` dùng hệ số theo công thức paper-aligned.
