@@ -84,7 +84,11 @@ def run_one(
                 return summary, predictions
 
     _, correct_environment = config.component_flags()
-    knn = None if not correct_environment else knn_top[:, : config.knn_k]
+    knn = (
+        knn_top[:, : config.knn_k]
+        if config.use_environment and correct_environment
+        else None
+    )
     print(
         f"RUN {group} config={config.identifier} seed={seed} "
         f"eps={config.epsilon} k={config.knn_k} alpha={config.alpha:.6f}",

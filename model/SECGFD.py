@@ -171,22 +171,34 @@ class SECGFD(nn.Module):
         beta_scale: str = "paper",
         correct_hybrid: bool = True,
         correct_environment: bool = True,
+        use_band_pass: bool = True,
+        use_high_pass: bool = True,
+        use_environment: bool = True,
         knn_indices: Optional[torch.Tensor] = None,
         environment_hops: int = 2,
     ):
         super().__init__()
+        if not use_band_pass and not use_high_pass:
+            raise ValueError("at least one of band-pass or high-pass must be enabled")
         if environment_hops != 2:
             raise ValueError(
                 "This reproduction implements exact scalable target masking for env_hops=2"
             )
-        if correct_environment and knn_indices is None:
+        if use_environment and correct_environment and knn_indices is None:
             raise ValueError("paper environmental mode requires KNN indices")
 
         self.correct_hybrid = correct_hybrid
         self.correct_environment = correct_environment
+        self.use_band_pass = use_band_pass
+        self.use_high_pass = use_high_pass
+        self.use_environment = use_environment
         self.order = order
         self.spectral_operator = NormalizedAdjacency(spectral_graph)
-        self.environment_operator = NormalizedAdjacency(environment_graph)
+        self.environment_operator = (
+            NormalizedAdjacency(environment_graph)
+            if use_environment and correct_environment
+            else None
+        )
 
         coefficients = calculate_beta_coefficients(order, beta_scale)
         self.band_filters = nn.ModuleList(
@@ -195,9 +207,12 @@ class SECGFD(nn.Module):
                 hidden_dim=hidden_dim,
                 retain_legacy_unused_linear=not correct_hybrid,
             )
-            for theta in coefficients
+            for theta in (coefficients if use_band_pass else [])
         )
-        high_orders = range(1, order) if correct_hybrid else range(1, 3)
+        if use_high_pass:
+            high_orders = range(1, order) if correct_hybrid else range(1, 3)
+        else:
+            high_orders = []
         high_epsilon = epsilon if correct_hybrid else 1.0
         self.high_filters = nn.ModuleList(
             HighPassConv(filter_order, high_epsilon) for filter_order in high_orders
@@ -209,7 +224,11 @@ class SECGFD(nn.Module):
         self.aggregate = nn.Linear(hidden_dim * band_count, hidden_dim)
         self.classifier = nn.Linear(hidden_dim, out_dim)
 
-        if correct_environment:
+        if not use_environment:
+            self.register_buffer("knn_indices", torch.empty(0, dtype=torch.long))
+            self.register_buffer("two_hop_diagonal", torch.empty(0))
+            self.legacy_environment = None
+        elif correct_environment:
             self.register_buffer("knn_indices", knn_indices.long())
             diagonal = self._two_hop_diagonal(environment_graph)
             self.register_buffer("two_hop_diagonal", diagonal)
@@ -224,6 +243,14 @@ class SECGFD(nn.Module):
     @property
     def band_count(self) -> int:
         return len(self.band_filters) + len(self.high_filters)
+
+    @property
+    def band_pass_count(self) -> int:
+        return len(self.band_filters)
+
+    @property
+    def high_pass_count(self) -> int:
+        return len(self.high_filters)
 
     def _two_hop_diagonal(self, graph: dgl.DGLGraph) -> torch.Tensor:
         # FraudYelp/FraudAmazon homogeneous graphs are symmetric.  For a
@@ -259,7 +286,7 @@ class SECGFD(nn.Module):
         hybrid = F.relu(self.aggregate(torch.cat(bands, dim=-1)))
         logits = self.classifier(hybrid)
 
-        if not compute_environment:
+        if not compute_environment or not self.use_environment:
             return SECGFDOutput(logits, shared, None, None, None)
 
         if self.correct_environment:

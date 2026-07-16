@@ -50,7 +50,14 @@ class RunConfig:
     beta_scale: str = "paper"
     correct_hybrid: Optional[bool] = None
     correct_environment: Optional[bool] = None
+    use_band_pass: bool = True
+    use_high_pass: bool = True
+    use_environment: bool = True
     knn_algorithm_version: int = 2
+
+    def __post_init__(self):
+        if not self.use_band_pass and not self.use_high_pass:
+            raise ValueError("at least one of band-pass or high-pass must be enabled")
 
     def component_flags(self):
         if self.implementation not in {"legacy", "paper"}:
@@ -107,9 +114,33 @@ def build_model(
         beta_scale=beta_scale,
         correct_hybrid=correct_hybrid,
         correct_environment=correct_environment,
+        use_band_pass=config.use_band_pass,
+        use_high_pass=config.use_high_pass,
+        use_environment=config.use_environment,
         knn_indices=knn_indices,
         environment_hops=config.environment_hops,
     )
+
+
+def combine_training_losses(
+    config: RunConfig,
+    classification_loss: torch.Tensor,
+    environment_loss: Optional[torch.Tensor],
+) -> torch.Tensor:
+    """Apply the objective associated with a full or ablated SEC-GFD model."""
+    if not config.use_environment:
+        if environment_loss is not None:
+            raise ValueError("environment loss must be absent when environment is disabled")
+        return classification_loss
+    if environment_loss is None:
+        raise ValueError("environment loss is required when environment is enabled")
+    _, correct_environment = config.component_flags()
+    if correct_environment:
+        return (
+            config.alpha * classification_loss
+            + (1.0 - config.alpha) * environment_loss
+        )
+    return classification_loss + config.legacy_lambda * environment_loss
 
 
 def train_trial(
@@ -159,32 +190,32 @@ def train_trial(
         classification_loss = F.cross_entropy(
             output.logits[train_indices], train_labels, weight=class_weight
         )
-        if correct_environment:
+        if config.use_environment and correct_environment:
             environment_loss = environmental_constraint_loss(
                 output.environment_neighborhood,
                 output.environment_knn,
                 data.labels,
                 train_indices,
             )
-            loss = (
-                config.alpha * classification_loss
-                + (1.0 - config.alpha) * environment_loss
-            )
-        else:
+        elif config.use_environment:
             environment_loss = legacy_environment_loss(
                 output.legacy_environment,
                 data.features,
                 data.labels,
                 train_indices,
             )
-            loss = classification_loss + config.legacy_lambda * environment_loss
+        else:
+            environment_loss = None
+        loss = combine_training_losses(
+            config, classification_loss, environment_loss
+        )
 
         scalar_loss = float(loss.detach().cpu())
         if np.isnan(scalar_loss):
             nan_epochs.append(epoch)
         if np.isinf(scalar_loss):
             inf_epochs.append(epoch)
-        if correct_environment and not np.isfinite(scalar_loss):
+        if config.implementation == "paper" and not np.isfinite(scalar_loss):
             raise RuntimeError(f"Non-finite paper loss at epoch {epoch}: {scalar_loss}")
 
         optimizer.zero_grad(set_to_none=True)
@@ -209,7 +240,11 @@ def train_trial(
             "epoch": epoch,
             "loss": scalar_loss,
             "classification_loss": float(classification_loss.detach().cpu()),
-            "environment_loss": float(environment_loss.detach().cpu()),
+            "environment_loss": (
+                None
+                if environment_loss is None
+                else float(environment_loss.detach().cpu())
+            ),
             **validation_metrics,
             "selection_score": validation_score,
         }
@@ -246,6 +281,8 @@ def train_trial(
         "split": split.manifest(),
         "class_weight_positive": positive_weight,
         "band_count": model.band_count,
+        "band_pass_count": model.band_pass_count,
+        "high_pass_count": model.high_pass_count,
         "best_validation": best_validation,
         "nan_epochs": nan_epochs,
         "inf_epochs": inf_epochs,
@@ -331,6 +368,9 @@ def parse_args():
     parser.add_argument("--beta-scale", choices=["paper", "legacy"], default="paper")
     parser.add_argument("--learning-rate", type=float, default=0.01)
     parser.add_argument("--weight-decay", type=float, default=0.0)
+    parser.add_argument("--without-band-pass", action="store_true")
+    parser.add_argument("--without-high-pass", action="store_true")
+    parser.add_argument("--without-environment", action="store_true")
     parser.add_argument("--data-path", default=None)
     parser.add_argument("--save-dir", default="repro_results/single")
     return parser.parse_args()
@@ -355,6 +395,9 @@ def main():
         alpha=args.alpha,
         legacy_lambda=legacy_lambda,
         beta_scale=args.beta_scale,
+        use_band_pass=not args.without_band_pass,
+        use_high_pass=not args.without_high_pass,
+        use_environment=not args.without_environment,
     )
     device = resolve_device(args.device)
     data = prepare_fraud_graphs(
@@ -374,7 +417,7 @@ def main():
 
     _, correct_environment = config.component_flags()
     knn_indices = None
-    if correct_environment:
+    if config.use_environment and correct_environment:
         knn_indices = build_cosine_knn(data.features, config.knn_k)
 
     summary, predictions = train_trial(

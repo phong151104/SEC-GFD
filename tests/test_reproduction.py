@@ -5,6 +5,7 @@ import numpy as np
 import torch
 
 from dataset import make_paper_split
+from main import RunConfig, combine_training_losses
 from model.SECGFD import (
     HighPassConv,
     NormalizedAdjacency,
@@ -56,6 +57,80 @@ class ReproductionTests(unittest.TestCase):
         )
         self.assertEqual(model_c2.band_count, 4)
         self.assertEqual(model_c5.band_count, 10)
+
+    def test_table3_ablation_band_counts(self):
+        environment = weighted_graph(4, [0, 1, 2, 3], [1, 0, 3, 2])
+        spectral = weighted_graph(
+            4, [0, 1, 2, 3], [1, 0, 3, 2], self_loops=True
+        )
+        knn = torch.tensor([[1], [0], [3], [2]])
+        full = SECGFD(3, 4, 2, spectral, environment, order=2, knn_indices=knn)
+        without_high = SECGFD(
+            3,
+            4,
+            2,
+            spectral,
+            environment,
+            order=2,
+            knn_indices=knn,
+            use_high_pass=False,
+        )
+        without_band = SECGFD(
+            3,
+            4,
+            2,
+            spectral,
+            environment,
+            order=2,
+            knn_indices=knn,
+            use_band_pass=False,
+        )
+        self.assertEqual(
+            (full.band_pass_count, full.high_pass_count, full.band_count),
+            (3, 1, 4),
+        )
+        self.assertEqual(
+            (
+                without_high.band_pass_count,
+                without_high.high_pass_count,
+                without_high.band_count,
+            ),
+            (3, 0, 3),
+        )
+        self.assertEqual(
+            (
+                without_band.band_pass_count,
+                without_band.high_pass_count,
+                without_band.band_count,
+            ),
+            (0, 1, 1),
+        )
+
+    def test_without_environment_has_no_environment_branch_or_loss(self):
+        environment = weighted_graph(2, [0, 1], [1, 0])
+        spectral = weighted_graph(2, [0, 1], [1, 0], self_loops=True)
+        model = SECGFD(
+            2,
+            4,
+            2,
+            spectral,
+            environment,
+            order=2,
+            use_environment=False,
+        )
+        output = model(torch.randn(2, 2))
+        self.assertIsNone(model.environment_operator)
+        self.assertIsNone(model.legacy_environment)
+        self.assertIsNone(output.environment_neighborhood)
+        self.assertIsNone(output.environment_knn)
+        classification_loss = torch.tensor(2.5, requires_grad=True)
+        config = RunConfig(use_environment=False)
+        combined = combine_training_losses(config, classification_loss, None)
+        self.assertIs(combined, classification_loss)
+
+    def test_disabling_all_spectral_filters_is_rejected(self):
+        with self.assertRaises(ValueError):
+            RunConfig(use_band_pass=False, use_high_pass=False)
 
     def test_beta_paper_scale_is_half_legacy(self):
         paper = calculate_beta_coefficients(2, "paper")
