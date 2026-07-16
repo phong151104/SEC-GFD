@@ -186,6 +186,7 @@ def run_dataset(
     )
 
     variants = {}
+    run_environment = None
     for variant, config in variant_configs(dataset, epochs).items():
         per_seed = []
         for seed in seeds:
@@ -203,6 +204,8 @@ def run_dataset(
             evaluation = evaluate_unblinded(
                 summary, predictions, data.labels, split
             )
+            if run_environment is None:
+                run_environment = summary["environment"]
             per_seed.append(
                 {
                     "seed": seed,
@@ -244,6 +247,7 @@ def run_dataset(
         "implementation_commit": implementation_commit(),
         "dataset": dataset,
         "dataset_statistics": asdict(data.statistics),
+        "environment": run_environment,
         "split": split.manifest(),
         "protocol": {
             "split": "stratified 40/20/40, split_seed=2, all dataset nodes",
@@ -331,16 +335,18 @@ def amazon_paper_table(payload):
         "without_environment": "w/o env",
     }
     lines = [
-        "| Biến thể | Paper F1 | Paper AUC | Ours repo-compatible F1 | Ours repo-compatible AUC | Sai lệch F1 | Sai lệch AUC |",
-        "|---|---:|---:|---:|---:|---:|---:|",
+        "| Biến thể | Paper F1 | Paper AUC | Ours repo-compatible F1 | Ours repo-compatible AUC | Sai lệch F1 | Sai lệch AUC | Trạng thái |",
+        "|---|---:|---:|---:|---:|---:|---:|---|",
     ]
     for name, target in TABLE3_AMAZON_TARGETS.items():
         ours = payload["variants"][name]["aggregates"]["repo_compat"]
+        f1_delta = 100.0 * (ours["f1_macro"]["mean"] - target["f1_macro"])
+        auc_delta = 100.0 * (ours["auc"]["mean"] - target["auc"])
+        status = "MATCH" if abs(f1_delta) <= 1.0 and abs(auc_delta) <= 0.5 else "NOT MATCH"
         lines.append(
             f"| {labels[name]} | {percent(target['f1_macro'])} | {percent(target['auc'])} | "
             f"{percent(ours['f1_macro']['mean'])} | {percent(ours['auc']['mean'])} | "
-            f"{100.0 * (ours['f1_macro']['mean'] - target['f1_macro']):+.4f} | "
-            f"{100.0 * (ours['auc']['mean'] - target['auc']):+.4f} |"
+            f"{f1_delta:+.4f} | {auc_delta:+.4f} | **{status}** |"
         )
     return "\n".join(lines)
 
@@ -354,12 +360,44 @@ def component_interpretation(payload, protocol="clean"):
     parts = []
     for name, label in labels.items():
         drop = payload["variants"][name]["drop_from_full"][protocol]
-        direction = "giảm" if drop["f1_macro"] >= 0 else "tăng"
+        f1_effect = (
+            f"giảm {100.0 * drop['f1_macro']:.4f}"
+            if drop["f1_macro"] >= 0
+            else f"tăng {-100.0 * drop['f1_macro']:.4f}"
+        )
+        auc_effect = (
+            f"giảm {100.0 * drop['auc']:.4f}"
+            if drop["auc"] >= 0
+            else f"tăng {-100.0 * drop['auc']:.4f}"
+        )
         parts.append(
-            f"- Bỏ **{label}** làm F1 {direction} {abs(100.0 * drop['f1_macro']):.4f} "
-            f"điểm và thay đổi AUC {100.0 * drop['auc']:+.4f} điểm so với full."
+            f"- Bỏ **{label}** làm F1 {f1_effect} điểm và AUC {auc_effect} điểm "
+            "so với full."
         )
     return "\n".join(parts)
+
+
+def resource_table(payload):
+    labels = {
+        "sec_gfd": "SEC-GFD",
+        "without_high_pass": "w/o high-pass",
+        "without_band_pass": "w/o band-pass",
+        "without_environment": "w/o env",
+    }
+    lines = [
+        "| Biến thể | Tổng runtime 5 seed (s) | Peak GPU lớn nhất (MiB) | NaN epochs | Inf epochs |",
+        "|---|---:|---:|---:|---:|",
+    ]
+    for name, section in payload["variants"].items():
+        rows = section["per_seed"]
+        runtime = sum(row["runtime_seconds"] for row in rows)
+        peak = max((row["peak_gpu_memory_mib"] or 0.0) for row in rows)
+        nan_count = sum(len(row["nan_epochs"]) for row in rows)
+        inf_count = sum(len(row["inf_epochs"]) for row in rows)
+        lines.append(
+            f"| {labels[name]} | {runtime:.2f} | {peak:.2f} | {nan_count} | {inf_count} |"
+        )
+    return "\n".join(lines)
 
 
 def generate_report(output_root, report_path):
@@ -368,6 +406,9 @@ def generate_report(output_root, report_path):
     amazon_stats = amazon["dataset_statistics"]
     yelp_stats = yelp["dataset_statistics"]
     full_config = amazon["variants"]["sec_gfd"]["config"]
+    environment = amazon["environment"]
+    amazon_full_repo = amazon["variants"]["sec_gfd"]["aggregates"]["repo_compat"]
+    yelp_full_repo = yelp["variants"]["sec_gfd"]["aggregates"]["repo_compat"]
     lines = [
         "# Báo cáo ablation SEC-GFD trên Amazon và YelpChi",
         "",
@@ -378,6 +419,7 @@ def generate_report(output_root, report_path):
         "## 1. Mục tiêu và cách ánh xạ Table 3",
         "",
         "Bài báo chỉ công bố Table 3 cho Amazon và T-Finance. Thí nghiệm này tái lập bốn hàng Amazon và áp dụng nguyên cách loại bỏ thành phần đó cho YelpChi:",
+        "Nguồn đối chiếu: [SEC-GFD paper, Table 3](https://arxiv.org/html/2312.06441#S4.SS4).",
         "",
         "| Biến thể | Band-pass | High-pass | Local environment | Objective |",
         "|---|---:|---:|---:|---|",
@@ -411,6 +453,8 @@ def generate_report(output_root, report_path):
         f"| Amazon | {amazon_stats['nodes']:,} | {amazon_stats['features']} | {amazon_stats['anomalies']:,} ({100.0 * amazon_stats['anomaly_ratio']:.4f}%) | {amazon['split']['counts']['train']:,} / {amazon['split']['counts']['validation']:,} / {amazon['split']['counts']['test']:,} | `{amazon['split']['sha256']}` |",
         f"| YelpChi | {yelp_stats['nodes']:,} | {yelp_stats['features']} | {yelp_stats['anomalies']:,} ({100.0 * yelp_stats['anomaly_ratio']:.4f}%) | {yelp['split']['counts']['train']:,} / {yelp['split']['counts']['validation']:,} / {yelp['split']['counts']['test']:,} | `{yelp['split']['sha256']}` |",
         "",
+        f"Môi trường: Python `{environment['python']}`, PyTorch `{environment['torch']}`, DGL `{environment['dgl']}`, NumPy `{environment['numpy']}`, device `{environment['device']}` — `{environment.get('gpu', 'CPU')}`.",
+        "",
         "## 4. Amazon",
         "",
         "### 4.1 Clean protocol",
@@ -425,6 +469,8 @@ def generate_report(output_root, report_path):
         "",
         amazon_paper_table(amazon),
         "",
+        "Tiêu chí đối chiếu được giữ như baseline trước: `±1.0` điểm F1 và `±0.5` điểm AUC. Chỉ hàng full SEC-GFD đạt đồng thời hai tolerance; ba hàng loại bỏ thành phần không tái lập được giá trị tuyệt đối của Table 3.",
+        "",
         "### 4.4 Kết quả từng seed",
         "",
         per_seed_table(amazon),
@@ -432,6 +478,10 @@ def generate_report(output_root, report_path):
         "### 4.5 Diễn giải đóng góp theo clean protocol",
         "",
         component_interpretation(amazon),
+        "",
+        "### 4.6 Runtime và tính ổn định",
+        "",
+        resource_table(amazon),
         "",
         "## 5. YelpChi",
         "",
@@ -453,7 +503,20 @@ def generate_report(output_root, report_path):
         "",
         component_interpretation(yelp),
         "",
-        "## 6. Kiểm tra tính hợp lệ",
+        f"Full YelpChi repo-compatible đạt **{percent(yelp_full_repo['f1_macro']['mean'])} F1 / {percent(yelp_full_repo['auc']['mean'])} AUC**, thấp hơn Table 2 lần lượt **{100.0 * (yelp_full_repo['f1_macro']['mean'] - TABLE2_YELP_TARGET['f1_macro']):+.4f} / {100.0 * (yelp_full_repo['auc']['mean'] - TABLE2_YELP_TARGET['auc']):+.4f}** điểm.",
+        "",
+        "### 5.5 Runtime và tính ổn định",
+        "",
+        resource_table(yelp),
+        "",
+        "## 6. Kết luận",
+        "",
+        f"- Amazon full SEC-GFD đạt **{percent(amazon_full_repo['f1_macro']['mean'])} / {percent(amazon_full_repo['auc']['mean'])}**, gần hàng full Table 3 **92.27 / 98.19**.",
+        "- Trên Amazon, band-pass là thành phần spectral đóng góp rõ nhất, cùng xu hướng định tính của paper; nhưng độ giảm của ba ablation không khớp các giá trị Table 3.",
+        "- Trên YelpChi, bỏ band-pass làm giảm rõ cả F1 và AUC, nhưng bỏ local environmental constraint lại cải thiện kết quả với cấu hình đã khóa. Vì vậy environmental constraint hiện tại không giải thích được khoảng cách YelpChi với Table 2.",
+        "- Kết luận tổng thể cho tái lập Table 3 Amazon là **NOT MATCH**: hàng full match tolerance, nhưng ba hàng ablation không match đồng thời F1/AUC.",
+        "",
+        "## 7. Kiểm tra tính hợp lệ",
         "",
         "- Mỗi dataset chạy 4 biến thể × 5 seed × 100 epoch, tổng cộng 40 full runs.",
         "- Các biến thể trong cùng dataset dùng cùng split hash và cùng hyperparameters ngoài thành phần bị loại bỏ.",
@@ -461,7 +524,7 @@ def generate_report(output_root, report_path):
         "- Báo cáo ghi riêng clean và repo-compatible để không che giấu test leakage.",
         "- Raw JSON và predictions nằm trong `repro_results/table3_ablation/` và được git-ignore; có thể tái sinh bằng runner.",
         "",
-        "## 7. Chạy lại",
+        "## 8. Chạy lại",
         "",
         "```powershell",
         "conda activate sec-gfd-repro",
