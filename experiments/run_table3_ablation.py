@@ -21,6 +21,12 @@ from utils import build_cosine_knn, resolve_device, write_json
 
 ORIGINAL_SOURCE_COMMIT = "97faa51145ed1fbcbdc67cc5d399490da9a9797a"
 DEFAULT_SEEDS = (0, 1, 2, 3, 4)
+VARIANT_ORDER = (
+    "sec_gfd",
+    "without_high_pass",
+    "without_band_pass",
+    "without_environment",
+)
 TABLE3_AMAZON_TARGETS = {
     "sec_gfd": {"f1_macro": 0.9227, "auc": 0.9819},
     "without_high_pass": {"f1_macro": 0.9148, "auc": 0.9728},
@@ -293,7 +299,8 @@ def aggregate_table(payload, protocol):
         "| Biến thể | F1-macro mean ± std | AUC mean ± std | ΔF1 so với full | ΔAUC so với full |",
         "|---|---:|---:|---:|---:|",
     ]
-    for name, section in payload["variants"].items():
+    for name in VARIANT_ORDER:
+        section = payload["variants"][name]
         metrics = section["aggregates"][protocol]
         drop = section["drop_from_full"][protocol]
         lines.append(
@@ -315,7 +322,8 @@ def per_seed_table(payload):
         "| Biến thể | Seed | Clean F1 | Clean AUC | Repo-compatible F1 | Repo-compatible AUC |",
         "|---|---:|---:|---:|---:|---:|",
     ]
-    for name, section in payload["variants"].items():
+    for name in VARIANT_ORDER:
+        section = payload["variants"][name]
         for row in section["per_seed"]:
             clean = row["evaluation"]["clean"]
             repo = row["evaluation"]["repo_compat"]
@@ -388,7 +396,8 @@ def resource_table(payload):
         "| Biến thể | Tổng runtime 5 seed (s) | Peak GPU lớn nhất (MiB) | NaN epochs | Inf epochs |",
         "|---|---:|---:|---:|---:|",
     ]
-    for name, section in payload["variants"].items():
+    for name in VARIANT_ORDER:
+        section = payload["variants"][name]
         rows = section["per_seed"]
         runtime = sum(row["runtime_seconds"] for row in rows)
         peak = max((row["peak_gpu_memory_mib"] or 0.0) for row in rows)
@@ -412,8 +421,8 @@ def generate_report(output_root, report_path):
     lines = [
         "# Báo cáo ablation SEC-GFD trên Amazon và YelpChi",
         "",
-        f"Code gốc: `{ORIGINAL_SOURCE_COMMIT}`  ",
-        f"Implementation dùng để chạy: `{amazon['implementation_commit']}`  ",
+        f"- Code gốc: `{ORIGINAL_SOURCE_COMMIT}`",
+        f"- Implementation dùng để chạy: `{amazon['implementation_commit']}`",
         "Thứ tự chạy: **Amazon trước, YelpChi sau**.",
         "",
         "## 1. Mục tiêu và cách ánh xạ Table 3",
@@ -435,6 +444,7 @@ def generate_report(output_root, report_path):
         "Các giá trị bài báo công bố được giữ nguyên: hidden dimension 64, `C=2`, split stratified 40/20/40 và 100 epoch. Không xóa cạnh. Cùng một split và cùng năm seed `[0,1,2,3,4]` được dùng cho cả bốn biến thể.",
         "",
         "Các tham số paper không công bố được khóa trước khi xem test: `epsilon=1`, `k=10`, `alpha=5/6`. Learning rate `0.01` và weight decay `0` theo released code. `beta_scale=paper` dùng hệ số theo công thức paper-aligned.",
+        "Bài báo không nêu số lần chạy hoặc danh sách random seed cho Table 3; năm seed `[0,1,2,3,4]` là protocol tái lập được khóa trước của thí nghiệm này.",
         "",
         "- **Clean**: chọn checkpoint và threshold bằng validation; đây là kết quả chính.",
         "- **Repo-compatible**: chọn checkpoint và threshold trên test như released repository; có test leakage và chỉ dùng đối chiếu con số công bố.",
@@ -516,7 +526,14 @@ def generate_report(output_root, report_path):
         "- Trên YelpChi, bỏ band-pass làm giảm rõ cả F1 và AUC, nhưng bỏ local environmental constraint lại cải thiện kết quả với cấu hình đã khóa. Vì vậy environmental constraint hiện tại không giải thích được khoảng cách YelpChi với Table 2.",
         "- Kết luận tổng thể cho tái lập Table 3 Amazon là **NOT MATCH**: hàng full match tolerance, nhưng ba hàng ablation không match đồng thời F1/AUC.",
         "",
-        "## 7. Kiểm tra tính hợp lệ",
+        "## 7. Giới hạn tái lập",
+        "",
+        "- Paper không công bố `epsilon`, KNN `k`, hệ số cân bằng cụ thể, random seed hay độ lệch chuẩn của Table 3. Các giá trị chưa công bố đã được khóa trước và không tune theo test.",
+        "- Released repository không chứa đầy đủ KNN environmental view mô tả trong paper. Local environmental constraint ở đây là implementation paper-aligned theo các phương trình và target masking hai hop đã audit, nhưng không thể chứng minh bitwise giống private implementation tạo Table 3.",
+        "- DGL sparse reductions trên GPU có thể không bitwise-deterministic giữa process; kết luận dựa trên phân phối năm seed thay vì một run đẹp nhất.",
+        "- YelpChi là ablation mở rộng do paper không báo Table 3 trên dataset này.",
+        "",
+        "## 8. Kiểm tra tính hợp lệ",
         "",
         "- Mỗi dataset chạy 4 biến thể × 5 seed × 100 epoch, tổng cộng 40 full runs.",
         "- Các biến thể trong cùng dataset dùng cùng split hash và cùng hyperparameters ngoài thành phần bị loại bỏ.",
@@ -524,7 +541,7 @@ def generate_report(output_root, report_path):
         "- Báo cáo ghi riêng clean và repo-compatible để không che giấu test leakage.",
         "- Raw JSON và predictions nằm trong `repro_results/table3_ablation/` và được git-ignore; có thể tái sinh bằng runner.",
         "",
-        "## 8. Chạy lại",
+        "## 9. Chạy lại",
         "",
         "```powershell",
         "conda activate sec-gfd-repro",

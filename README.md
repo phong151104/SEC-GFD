@@ -16,12 +16,20 @@ The paper-aligned YelpChi/Amazon implementation and validation-first experiment
 runner are available on the reproduction branch.  The environment is pinned in
 `environment.yml`.
 
+Table 3 ablation artifacts:
+
+- [Amazon and YelpChi ablation report](ABLATION_YELPCHI_AMAZON_REPORT.md)
+- Runner: `experiments/run_table3_ablation.py`
+
 ```powershell
 conda env create -f environment.yml
 conda activate sec-gfd-repro
 python -m unittest discover -s tests -v
-python -m experiments.run_yelpchi_repro --stage all --device cuda:0 --data-path D:\tmp\sec-gfd-dgl
+python -m experiments.run_table3_ablation --stage all --device cuda:0
 ```
+
+By default DGL uses its standard dataset cache. Pass `--data-path` only when a
+custom cache directory is required on the current machine.
 
 `clean` selects checkpoints and thresholds on validation.  `repo_compat`
 replays the released repository's test-set selection only after the final
